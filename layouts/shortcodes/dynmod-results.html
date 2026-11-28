@@ -1,0 +1,143 @@
+{{- /* Interactive benchmark chart for the ext_proc vs dynamic modules post. Inline SVG drawn at the
+   container's width so text keeps its real size; colors follow the page via currentColor. */ -}}
+<figure class="dm" id="dm-results">
+  <div class="dm-bar" role="group" aria-label="Metric">
+    <button type="button" data-m="lat" aria-pressed="true">Latency</button>
+    <button type="button" data-m="cpu" aria-pressed="false">CPU per request</button>
+    <button type="button" data-m="rps" aria-pressed="false">Max throughput</button>
+  </div>
+  <p class="dm-cap"></p>
+  <div class="dm-plot"></div>
+  <p class="dm-info" aria-live="polite">Hover or tap a row to see all numbers for that setup.</p>
+  <noscript>
+    <table>
+      <thead><tr><th>Chain</th><th>Runtime</th><th>p50</th><th>p99</th><th>CPU / request</th><th>Max rps</th></tr></thead>
+      <tbody>
+        <tr><td>noop</td><td>ext_proc</td><td>3.27 ms</td><td>4.85 ms</td><td>493 µs</td><td>14,563</td></tr>
+        <tr><td>noop</td><td>sync</td><td>2.31 ms</td><td>3.42 ms</td><td>255 µs</td><td>23,667</td></tr>
+        <tr><td>noop</td><td>async</td><td>2.32 ms</td><td>3.31 ms</td><td>300 µs</td><td>24,086</td></tr>
+        <tr><td>realistic</td><td>ext_proc</td><td>4.33 ms</td><td>5.97 ms</td><td>1,135 µs</td><td>10,814</td></tr>
+        <tr><td>realistic</td><td>sync</td><td>4.98 ms</td><td>8.66 ms</td><td>596 µs</td><td>7,733</td></tr>
+        <tr><td>realistic</td><td>async</td><td>3.60 ms</td><td>4.99 ms</td><td>791 µs</td><td>11,572</td></tr>
+        <tr><td>+1 ms I/O</td><td>ext_proc</td><td>5.21 ms</td><td>6.91 ms</td><td>1,143 µs</td><td>10,589</td></tr>
+        <tr><td>+1 ms I/O</td><td>sync</td><td>16.79 ms</td><td>24.85 ms</td><td>620 µs</td><td>1,833</td></tr>
+        <tr><td>+1 ms I/O</td><td>async</td><td>3.97 ms</td><td>5.25 ms</td><td>789 µs</td><td>11,263</td></tr>
+      </tbody>
+    </table>
+    <p>Latency and CPU at 2,000 requests/s; max rps at saturation with 64 connections. Envoy with no filter: 1.90 ms p50, 195 µs CPU, 28,810 rps.</p>
+  </noscript>
+</figure>
+<style>
+  .dm { margin: 2rem 0; font-size: 14px; text-align: left; }
+  .dm-bar { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: color-mix(in srgb, currentColor 8%, transparent); }
+  .dm-bar button { font: inherit; color: inherit; border: 0; background: none; padding: .35rem .8rem; border-radius: 6px; cursor: pointer; opacity: .7; }
+  .dm-bar button[aria-pressed="true"] { background: color-mix(in srgb, currentColor 14%, transparent); opacity: 1; font-weight: 600; }
+  .dm-bar button:focus-visible { outline: 2px solid #2aa198; outline-offset: 1px; }
+  .dm-cap { margin: .8rem 0 .3rem; opacity: .8; line-height: 1.5; }
+  .dm-info { margin: .4rem 0 0; min-height: 1.5em; font-variant-numeric: tabular-nums; opacity: .85; line-height: 1.5; }
+  .dm svg { display: block; width: 100%; font-variant-numeric: tabular-nums; }
+  .dm .row { cursor: default; }
+  .dm .row:hover .hit, .dm .row.on .hit { fill: currentColor; fill-opacity: .06; }
+</style>
+<script>
+(function () {
+  var root = document.getElementById("dm-results");
+  if (!root) return;
+  var C = { ext: "#8a97aa", sync: "#e0793d", async: "#2aa198" };
+  var RT = [["ext", "ext_proc"], ["sync", "sync"], ["async", "async"]];
+  var CH = [["noop", "noop"], ["real", "realistic"], ["io", "+1 ms I/O"]];
+  // p50 ms, p99 ms, envoy µs, sidecar µs (at 2,000 rps), max rps
+  var D = {
+    noop: { ext: [3.27, 4.85, 339, 154, 14563], sync: [2.31, 3.42, 255, 0, 23667], async: [2.32, 3.31, 300, 0, 24086] },
+    real: { ext: [4.33, 5.97, 401, 734, 10814], sync: [4.98, 8.66, 596, 0, 7733], async: [3.60, 4.99, 791, 0, 11572] },
+    io:   { ext: [5.21, 6.91, 404, 739, 10589], sync: [16.79, 24.85, 620, 0, 1833], async: [3.97, 5.25, 789, 0, 11263] }
+  };
+  var BASE = { lat: 1.90, cpu: 195, rps: 28810 };
+  var M = {
+    lat: { max: 10, steps: [2, 5, 10], unit: " ms", cap: "At a steady 2,000 requests/s. The dot is the median, the line runs to p99. Dashed: Envoy with no filter." },
+    cpu: { max: 1200, steps: [300, 600, 1200], unit: " µs", cap: "CPU time per request at 2,000 requests/s. For ext_proc, the lighter part is the sidecar container. Dashed: no filter." },
+    rps: { max: 30000, steps: [10000, 15000, 30000], unit: "", cap: "Requests per second at saturation (64 connections). Dashed: Envoy with no filter." }
+  };
+  var plot = root.querySelector(".dm-plot"), cap = root.querySelector(".dm-cap"), info = root.querySelector(".dm-info");
+  var metric = "lat", NS = "http://www.w3.org/2000/svg";
+  var fmt = function (n) { return n.toLocaleString("en-US"); };
+
+  function el(name, attrs, parent, text) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function describe(ch, rt) {
+    var v = D[ch][rt], name = CH.filter(function (c) { return c[0] === ch; })[0][1];
+    return name + ", " + (rt === "ext" ? "ext_proc" : "module " + rt) + ": p50 " + v[0].toFixed(2) + " ms · p99 " + v[1].toFixed(2) +
+      " ms · " + fmt(v[2] + v[3]) + " µs CPU · " + fmt(v[4]) + " rps max";
+  }
+
+  function draw() {
+    var W = plot.clientWidth || 600, narrow = W < 520;
+    var colA = narrow ? 74 : 96, colB = narrow ? 50 : 66, L = colA + colB, R = narrow ? 70 : 96;
+    var rowH = 24, gap = 12, top = 26, m = M[metric];
+    var H = top + CH.length * (RT.length * rowH + gap) + 4;
+    var x = function (v) { return L + (W - L - R) * Math.min(v, m.max) / m.max; };
+    plot.innerHTML = "";
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, height: H, role: "img", "aria-label": cap.textContent }, plot);
+    svg.style.fill = "currentColor";
+    var steps = m.steps, step = steps[0];
+    for (var i = 1; i < steps.length && (W - L - R) / (m.max / step) < 60; i++) step = steps[i];
+    for (var t = 0; t <= m.max; t += step) {
+      el("line", { x1: x(t), x2: x(t), y1: top - 6, y2: H - 4, stroke: "currentColor", "stroke-opacity": .1 }, svg);
+      el("text", { x: x(t), y: top - 12, "text-anchor": "middle", "fill-opacity": .55, "font-size": 12 }, svg,
+        metric === "rps" ? (t / 1000) + "k" : t + m.unit);
+    }
+    var y = top;
+    CH.forEach(function (c) {
+      el("text", { x: 0, y: y + rowH * 1.5 + 4.5, "font-weight": 600 }, svg, c[1]);
+      RT.forEach(function (r) {
+        var v = D[c[0]][r[0]], cy = y + rowH / 2, g = el("g", { class: "row", tabindex: 0 }, svg);
+        el("rect", { class: "hit", x: colA - 6, y: y, width: W - colA + 6, height: rowH, rx: 4, fill: "transparent" }, g);
+        el("text", { x: colA, y: cy + 4.5, "fill-opacity": .75 }, g, r[1]);
+        var end, label;
+        if (metric === "lat") {
+          if (v[0] > m.max) {
+            el("line", { x1: x(0), x2: x(m.max), y1: cy, y2: cy, stroke: C[r[0]], "stroke-width": 2, "stroke-dasharray": "5 4" }, g);
+            el("path", { d: "M" + x(m.max) + "," + (cy - 5) + " l8,5 l-8,5 z", fill: C[r[0]] }, g);
+            end = x(m.max) + 8; label = v[0].toFixed(1) + " ms";
+          } else {
+            el("line", { x1: x(v[0]), x2: x(v[1]), y1: cy, y2: cy, stroke: C[r[0]], "stroke-width": 2.5 }, g);
+            el("line", { x1: x(v[1]), x2: x(v[1]), y1: cy - 5, y2: cy + 5, stroke: C[r[0]], "stroke-width": 2.5 }, g);
+            el("circle", { cx: x(v[0]), cy: cy, r: 5.5, fill: C[r[0]] }, g);
+            end = x(v[1]); label = v[0].toFixed(1) + " ms";
+          }
+        } else if (metric === "cpu") {
+          el("rect", { x: x(0), y: cy - 7, width: x(v[2]) - x(0), height: 14, rx: 2, fill: C[r[0]] }, g);
+          if (v[3]) el("rect", { x: x(v[2]), y: cy - 7, width: x(v[2] + v[3]) - x(v[2]), height: 14, rx: 2, fill: C[r[0]], "fill-opacity": .4 }, g);
+          end = x(v[2] + v[3]); label = fmt(v[2] + v[3]) + " µs";
+        } else {
+          el("rect", { x: x(0), y: cy - 7, width: x(v[4]) - x(0), height: 14, rx: 2, fill: C[r[0]] }, g);
+          end = x(v[4]); label = fmt(v[4]);
+        }
+        el("text", { x: end + 7, y: cy + 4.5, "font-size": 13, "fill-opacity": .85 }, g, label);
+        var show = function () {
+          root.querySelectorAll(".row.on").forEach(function (n) { n.classList.remove("on"); });
+          g.classList.add("on"); info.textContent = describe(c[0], r[0]);
+        };
+        g.addEventListener("mouseenter", show); g.addEventListener("focus", show); g.addEventListener("click", show);
+        y += rowH;
+      });
+      y += gap;
+    });
+    el("line", { x1: x(BASE[metric]), x2: x(BASE[metric]), y1: top - 6, y2: H - 4, stroke: "currentColor", "stroke-opacity": .5, "stroke-dasharray": "4 4" }, svg);
+  }
+
+  function select(m) {
+    metric = m; cap.textContent = M[m].cap;
+    root.querySelectorAll(".dm-bar button").forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.m === m); });
+    draw();
+  }
+  root.querySelectorAll(".dm-bar button").forEach(function (b) { b.addEventListener("click", function () { select(b.dataset.m); }); });
+  var t; window.addEventListener("resize", function () { clearTimeout(t); t = setTimeout(draw, 100); });
+  select("lat");
+})();
+</script>
