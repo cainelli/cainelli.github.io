@@ -6,7 +6,6 @@ tags = ["envoy", "istio", "go", "benchmark"]
 categories = []
 series = []
 authors = ["Fernando Cainelli"]
-draft = true
 +++
 
 At GetYourGuide, requests from the internet pass through an Istio ingress gateway with a Go sidecar in the same pod. The sidecar speaks Envoy's [External Processing](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/ext_proc_filter) protocol (ext_proc) over a unix domain socket, so no network sits between Envoy and the filters, and it runs a chain of filters for header normalization, request enrichment, security checks and observability.
