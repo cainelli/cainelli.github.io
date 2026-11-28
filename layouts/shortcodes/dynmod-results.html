@@ -9,8 +9,9 @@
   <p class="dm-cap"></p>
   <div class="dm-plot"></div>
   <p class="dm-info" aria-live="polite">Hover or tap a row to see all numbers for that setup.</p>
-  <noscript>
-    <table>
+  <details class="dm-all">
+    <summary>All numbers</summary>
+    <div class="dm-scroll"><table>
       <thead><tr><th>Chain</th><th>Runtime</th><th>p50</th><th>p99</th><th>CPU / request</th><th>Max rps</th></tr></thead>
       <tbody>
         <tr><td>noop</td><td>ext_proc</td><td>3.27 ms</td><td>4.85 ms</td><td>493 µs</td><td>14,563</td></tr>
@@ -23,9 +24,9 @@
         <tr><td>+1 ms I/O</td><td>sync</td><td>16.79 ms</td><td>24.85 ms</td><td>620 µs</td><td>1,833</td></tr>
         <tr><td>+1 ms I/O</td><td>async</td><td>3.97 ms</td><td>5.25 ms</td><td>789 µs</td><td>11,263</td></tr>
       </tbody>
-    </table>
+    </table></div>
     <p>Latency and CPU at 2,000 requests/s; max rps at saturation with 64 connections. Envoy with no filter: 1.90 ms p50, 195 µs CPU, 28,810 rps.</p>
-  </noscript>
+  </details>
 </figure>
 <style>
   .dm { margin: 2rem 0; font-size: 14px; text-align: left; }
@@ -37,6 +38,12 @@
   .dm-info { margin: .4rem 0 0; min-height: 1.5em; font-variant-numeric: tabular-nums; opacity: .85; line-height: 1.5; }
   .dm svg { display: block; width: 100%; font-variant-numeric: tabular-nums; }
   .dm .row { cursor: default; }
+  .dm-all { margin-top: .6rem; }
+  .dm-all summary { cursor: pointer; opacity: .8; }
+  .dm-all .dm-scroll { overflow-x: auto; margin-top: .6rem; }
+  .dm .dm-all table { width: 100%; font-size: .9em; font-variant-numeric: tabular-nums; border-collapse: collapse; }
+  .dm .dm-all table th, .dm .dm-all table td { padding: .4rem .7rem; border: 0; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); white-space: nowrap; text-align: left; }
+  .dm .dm-all table th { font-weight: 600; opacity: .8; }
   .dm .row:hover .hit, .dm .row.on .hit { fill: currentColor; fill-opacity: .06; }
 </style>
 <script>
@@ -82,7 +89,7 @@
     var H = top + CH.length * (RT.length * rowH + gap) + 4;
     var x = function (v) { return L + (W - L - R) * Math.min(v, m.max) / m.max; };
     plot.innerHTML = "";
-    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, height: H, role: "img", "aria-label": cap.textContent }, plot);
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, height: H, "aria-hidden": "true" }, plot);
     svg.style.fill = "currentColor";
     var steps = m.steps, step = steps[0];
     for (var i = 1; i < steps.length && (W - L - R) / (m.max / step) < 60; i++) step = steps[i];
